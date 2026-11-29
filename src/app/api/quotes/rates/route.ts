@@ -151,6 +151,18 @@ function customerRate(rate: NormalizedRate, markupPercent: number, minimumMarkup
   return { ...rate, price: Math.round(Math.max(percentagePrice, minimumPrice) * 100) / 100 };
 }
 
+function tqlValidationNotice(issue: unknown, language: unknown) {
+  const messages: Record<string, [string, string]> = {
+    non_business_day: ["所选提货日期为非工作日，请改选工作日后重试。", "The pickup date is a non-business day; choose a business day."],
+    pickup_date: ["提货日期不符合要求，请重新选择。", "The pickup date is invalid; select another date."],
+    location: ["地址资料有误，请检查城市、州及邮编。", "Invalid location details; check the city, state and ZIP code."],
+    freight: ["货物资料有误，请检查数量、尺寸、重量及品名。", "Invalid freight details; check quantity, dimensions, weight and description."],
+    validation: ["多项询价资料未通过校验，请核对后重试。", "Several quote fields are invalid; review the details and retry."],
+  };
+  const message = typeof issue === "string" ? messages[issue] : undefined;
+  return message ? message[language === "zh" ? 0 : 1] : null;
+}
+
 async function quoteResponse(request: Request, emit?: (event: object) => void) {
   try {
     const auth = await requireAppSession();
@@ -221,10 +233,13 @@ async function quoteResponse(request: Request, emit?: (event: object) => void) {
       } catch (error) {
         providerErrors[id] = id === "mothership" ? "Mothership quote failed." : error instanceof Error ? error.message : "Carrier quote failed.";
         const quoteStatus = (error as { quoteHttpStatus?: unknown } | null)?.quoteHttpStatus;
-        if (id === "tql" && quoteStatus === 400) {
-          providerNotices[id] = body.language === "zh"
-            ? "询价失败，请核对提货日期和货物资料。"
-            : "Quote failed; check the pickup date and shipment details.";
+        const knownIssue = id === "tql" ? tqlValidationNotice((error as { quoteIssue?: unknown } | null)?.quoteIssue, body.language) : null;
+        if (knownIssue) {
+          providerNotices[id] = knownIssue;
+          providerErrors[id] = knownIssue;
+        } else if (id === "tql" && quoteStatus === 400) {
+          providerNotices[id] = body.language === "zh" ? "询价失败（HTTP 400），原因未明确。" : "Quote failed (HTTP 400); the cause is unclear.";
+          providerErrors[id] = providerNotices[id];
         } else if (diagnostic && id === "tql") {
           // Never surface identity response values, carrier payloads, or credentials.
           const message = error instanceof Error ? error.message : "";

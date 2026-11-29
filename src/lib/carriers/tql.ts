@@ -143,7 +143,45 @@ function locationType(input: QuoteRequest, side: "pickup" | "delivery") {
   return "Commercial";
 }
 
+// Classify explicit validation errors only; never display carrier response values.
+export function tqlQuoteIssue(data: unknown) {
+  if (!data || typeof data !== "object") return "unknown";
+  const root = data as Record<string, unknown>;
+  const content = root.content && typeof root.content === "object" ? root.content as Record<string, unknown> : {};
+  const errors = content.errors ?? root.errors;
+  const entries: string[] = [];
+  const visit = (value: unknown, field = "", depth = 0) => {
+    if (depth > 4 || entries.length >= 50) return;
+    if (typeof value === "string") entries.push(`${field} ${value}`);
+    else if (Array.isArray(value)) value.slice(0, 50).forEach(item => visit(item, field, depth + 1));
+    else if (value && typeof value === "object") Object.entries(value).slice(0, 50).forEach(([key, item]) => visit(item, `${field} ${key}`, depth + 1));
+  };
+  visit(errors);
+  // Some TQL validation responses use a top-level message instead of errors.
+  for (const key of ["message", "informationalMessage", "error_description"]) {
+    if (typeof root[key] === "string") entries.push(root[key] as string);
+  }
+  const text = entries.join(" ").slice(0, 12000);
+  const date = /shipment\s*date|pickup\s*date|ready\s*date/i.test(text);
+  if (date && /weekend|non[ -]?business|not a (?:business|working) day|must (?:be|fall on) a (?:business|working) day|holiday/i.test(text)) return "non_business_day";
+  if (!/invalid|required|must|cannot|can not|missing|exceed|not (?:valid|allowed|supported)|out of range|maximum|minimum|too (?:large|long|small)|unsupported/i.test(text)) return "unknown";
+  const issues = [
+    date ? "pickup_date" : "",
+    /postal|zip\s*code|zipcode|origin|destination|\bcity\b|\bstate\b|\bcountry\b/i.test(text) ? "location" : "",
+    /quoteCommodit|dimensions?|weight|freight\s*class|quantity|unit\s*type|nmfc|commodity|commodity\s*description/i.test(text) ? "freight" : "",
+  ].filter(Boolean);
+  return issues.length === 1 ? issues[0] : issues.length > 1 ? "validation" : "unknown";
+}
+
 export async function getTqlRates(input: QuoteRequest): Promise<NormalizedRate[]> {
+  const pickup = new Date(`${input.readyDate}T12:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.readyDate) || !Number.isFinite(pickup.getTime()) || pickup.toISOString().slice(0, 10) !== input.readyDate) {
+    throw Object.assign(new Error("Invalid TQL pickup date."), { quoteIssue: "pickup_date" });
+  }
+  // Do not silently send Saturday/Sunday requests that TQL rejects.
+  if ([0, 6].includes(pickup.getUTCDay())) {
+    throw Object.assign(new Error("TQL pickup requires a business day."), { quoteIssue: "non_business_day" });
+  }
   const config = configuration();
   const response = await fetch(`${config.apiBase}/quotes`, {
     method: "POST",
@@ -172,7 +210,7 @@ export async function getTqlRates(input: QuoteRequest): Promise<NormalizedRate[]
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(tqlError(data, response.status, "quote")), { quoteHttpStatus: response.status });
+  if (!response.ok) throw Object.assign(new Error(tqlError(data, response.status, "quote")), { quoteHttpStatus: response.status, quoteIssue: response.status === 400 ? tqlQuoteIssue(data) : "unknown" });
   const content = data?.content || {};
   const quoteId = Number(content.quoteId);
   const prices = Array.isArray(content.carrierPrices) ? content.carrierPrices : [];
