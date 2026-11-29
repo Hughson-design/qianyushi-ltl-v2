@@ -195,15 +195,15 @@ function bookingPartyFromAddress(address: string, zip: string): Partial<BookingP
 
 const initialItem: FreightItem = {
   id: 1,
-  packaging: "Pallet",
+  packaging: "",
   stackable: true,
-  pallets: "1",
-  pieces: "1",
+  pallets: "",
+  pieces: "",
   nmfc: "",
-  length: "48",
-  width: "40",
-  height: "48",
-  unitWeight: "500",
+  length: "",
+  width: "",
+  height: "",
+  unitWeight: "",
   hazmat: false,
   commodity: "",
   declaredValue: "",
@@ -327,10 +327,10 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [rateProgress, setRateProgress] = useState<Partial<Record<RateProvider, RateProgress>>>({});
   const [quoteMessage, setQuoteMessage] = useState("");
-  const [origin, setOrigin] = useState("91761");
-  const [destination, setDestination] = useState("75247");
-  const [originAddress, setOriginAddress] = useState("Ontario, CA · Commercial");
-  const [destinationAddress, setDestinationAddress] = useState("Dallas, TX · Commercial");
+  const [origin, setOrigin] = useState("");
+  const [destination, setDestination] = useState("");
+  const [originAddress, setOriginAddress] = useState("");
+  const [destinationAddress, setDestinationAddress] = useState("");
   const [readyDate, setReadyDate] = useState("");
 
   useEffect(() => {
@@ -349,8 +349,8 @@ export default function Home() {
 
   const [pickupReadyTime, setPickupReadyTime] = useState("09:00");
   const [pickupCloseTime, setPickupCloseTime] = useState("16:00");
-  const smartQuoteExample = "Commercial, loading dock, 13602 12th St Unit B, Chino, CA 91710\nResidential, liftgate, appointment, 650 Boulder Drive, Breinigsville, PA 18031\n1 pallet, 110×96×65cm, 177kg, commodity: Furniture\n1 crate, 120×100×180cm, 500kg, non-stackable, commodity: Electronics";
-  const [smartText, setSmartText] = useState(quickQuote ? "" : smartQuoteExample);
+  const smartQuotePlaceholder = language === "zh" ? "粘贴提货地址、收货地址、尺寸及重量。" : "Paste pickup and delivery addresses, dimensions and weight.";
+  const [smartText, setSmartText] = useState("");
   const [smartResult, setSmartResult] = useState<SmartQuoteResult | null>(null);
   const [deliveryCheck, setDeliveryCheck] = useState<{ address: string; zip: string; classification: DeliveryClassification } | null>(null);
   const [checkingDelivery, setCheckingDelivery] = useState(false);
@@ -495,7 +495,7 @@ export default function Home() {
   }
 
   function addItem() {
-    setItems((current) => [...current, { ...initialItem, id: Date.now(), pallets: "1" }]);
+    setItems((current) => [...current, { ...initialItem, id: Date.now() }]);
     invalidateRates();
   }
 
@@ -1299,7 +1299,7 @@ export default function Home() {
         <form onSubmit={getRates} className="smart-quote-panel">
           <h1><label htmlFor="quick-quote-text">SMART QUOTE</label></h1>
           <div className="smart-input-row">
-            <textarea id="quick-quote-text" required disabled={loading} rows={5} value={smartText} placeholder={smartQuoteExample} onChange={(event) => {
+            <textarea id="quick-quote-text" required disabled={loading} rows={5} value={smartText} placeholder={smartQuotePlaceholder} onChange={(event) => {
               if (deliveryCheck) {
                 const updated = parseSmartQuote(event.target.value);
                 if (updated.hasDeclaredDeliveryType || updated.destinationAddress !== deliveryCheck.address || updated.destinationZip !== deliveryCheck.zip) {
@@ -1409,7 +1409,7 @@ export default function Home() {
                 aria-label="Smart quote shipment details"
                 value={smartText}
                 onChange={(event) => setSmartText(event.target.value)}
-                placeholder={smartQuoteExample}
+                placeholder={smartQuotePlaceholder}
               />
               <button type="button" onClick={() => void smartFill()} disabled={!smartText.trim() || loading || checkingDelivery}><span>✦</span>{tx("Autofill")}</button>
             </div>
@@ -1468,11 +1468,11 @@ export default function Home() {
                         <div className="input-group"><label>{tx("Height")}</label><div className="field-with-unit"><input inputMode="decimal" value={item.height} onChange={(e) => updateItem(item.id, "height", e.target.value)} /><span>in</span></div></div>
                         <div className="input-group"><label>{tx("Unit weight")}</label><div className="field-with-unit"><input inputMode="decimal" value={item.unitWeight} onChange={(e) => updateItem(item.id, "unitWeight", e.target.value)} /><span>lb</span></div></div>
                         <div className="input-group readonly-field"><label>{tx("Total weight")}</label><div className="field-with-unit"><input value={totalWeight || ""} readOnly aria-readonly="true" /><span>lb</span></div></div>
-                        <div className="input-group readonly-field"><label>Class</label><input value={freightClass} readOnly aria-readonly="true" title="Density-based NMFC estimate" /></div>
+                        <div className="input-group readonly-field"><label>Class</label><input value={freightClass === "—" ? "" : freightClass} readOnly aria-readonly="true" title="Density-based NMFC estimate" /></div>
                         <div className="input-group"><label htmlFor={`nmfc-${item.id}`}>NMFC #</label><input id={`nmfc-${item.id}`} value={item.nmfc || ""} maxLength={9} pattern="[0-9]+(-[0-9]+)?" title={language === "zh" ? "选填：数字及子项，例如 123456-01" : "Optional: item and subitem, e.g. 123456-01"} onChange={(e) => updateItem(item.id, "nmfc", e.target.value)} placeholder="Optional" /></div>
                         <div className="input-group"><label>{tx("Hazmat")}</label><select value={item.hazmat ? "yes" : "no"} onChange={(e) => updateItem(item.id, "hazmat", e.target.value === "yes")}><option value="no">{tx("No")}</option><option value="yes">{tx("Yes")}</option></select></div>
-                        <div className="input-group"><label>{tx("Commodity")}</label><input value={item.commodity} onChange={(e) => updateItem(item.id, "commodity", e.target.value)} placeholder="e.g. Furniture" /></div>
-                        <div className="input-group"><label>{tx("Declared value")}</label><div className="money-field"><span>$</span><input inputMode="decimal" value={item.declaredValue} onChange={(e) => updateItem(item.id, "declaredValue", e.target.value)} placeholder="0.00" /></div></div>
+                        <div className="input-group"><label>{tx("Commodity")}</label><input value={item.commodity} onChange={(e) => updateItem(item.id, "commodity", e.target.value)} /></div>
+                        <div className="input-group"><label>{tx("Declared value")}</label><div className="money-field"><span>$</span><input inputMode="decimal" value={item.declaredValue} onChange={(e) => updateItem(item.id, "declaredValue", e.target.value)} placeholder={tx("Optional")} /></div></div>
                       </div>
                       </div>
                     </div>
