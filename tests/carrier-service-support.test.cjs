@@ -92,20 +92,20 @@ test('isolated diagnosis is admin-only, rejects arbitrary selectors, and respect
   const disabled = routeHarness({ tqlEnabled: false });
   await disabled.post([], false, 'tql'); assert.equal(disabled.calls.length, 0);
 });
-test('diagnosis exposes quote HTTP status without private carrier response text', async () => {
+test('diagnosis explains quote validation without private carrier response text', async () => {
   const h = routeHarness({ tqlFailure: true });
   const data = await (await h.post([], false, 'tql')).json();
-  assert.match(data.error, /HTTP 400/); assert.doesNotMatch(data.error, /private carrier payload/);
+  assert.match(data.error, /pickup date/); assert.doesNotMatch(data.error, /private carrier payload/);
   assert.deepEqual(h.calls, ['tql']);
 });
 
-test('ordinary quotes show a safe TQL validation notice with the submitted date and retain other rates', async () => {
+test('ordinary quotes show a concise safe TQL validation notice and retain other rates', async () => {
   const h = routeHarness({ tqlFailure: true });
   const response = await h.post([], false);
   const data = await response.json();
   assert.equal(response.status, 200);
   assert.equal(data.rates.length, 3);
-  assert.match(data.providerNotices.tql, /HTTP 400/);
-  assert.match(data.providerNotices.tql, /2026-11-30/);
+  assert.ok(data.providerNotices.tql.length < 90);
+  assert.doesNotMatch(data.providerNotices.tql, /HTTP|\s\/\s/);
   assert.doesNotMatch(data.providerNotices.tql, /private carrier payload/);
 });
