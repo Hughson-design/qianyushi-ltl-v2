@@ -1311,6 +1311,11 @@ export default function Home() {
               setRates([]);
               setQuoteMessage("");
             }} />
+            <label className="quick-ready-date" htmlFor="quick-ready-date">
+              <span>{language === "zh" ? "发货日期（美国太平洋时间）" : "Pickup date (Pacific Time)"}</span>
+              <input id="quick-ready-date" type="date" required disabled={loading} value={readyDate}
+                onChange={(event) => { setReadyDate(event.target.value); invalidateRates(); }} />
+            </label>
             <button type="submit" disabled={loading || !readyDate}>{tx(loading ? "Comparing carriers…" : "Get rates")}</button>
           </div>
           {deliveryCheckNotice && <div className={deliveryCheckClass}>

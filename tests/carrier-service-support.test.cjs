@@ -98,3 +98,14 @@ test('diagnosis exposes quote HTTP status without private carrier response text'
   assert.match(data.error, /HTTP 400/); assert.doesNotMatch(data.error, /private carrier payload/);
   assert.deepEqual(h.calls, ['tql']);
 });
+
+test('ordinary quotes show a safe TQL validation notice with the submitted date and retain other rates', async () => {
+  const h = routeHarness({ tqlFailure: true });
+  const response = await h.post([], false);
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.rates.length, 3);
+  assert.match(data.providerNotices.tql, /HTTP 400/);
+  assert.match(data.providerNotices.tql, /2026-11-30/);
+  assert.doesNotMatch(data.providerNotices.tql, /private carrier payload/);
+});

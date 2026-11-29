@@ -220,10 +220,12 @@ async function quoteResponse(request: Request, emit?: (event: object) => void) {
         return rates;
       } catch (error) {
         providerErrors[id] = id === "mothership" ? "Mothership quote failed." : error instanceof Error ? error.message : "Carrier quote failed.";
-        if (diagnostic && id === "tql") {
+        const quoteStatus = (error as { quoteHttpStatus?: unknown } | null)?.quoteHttpStatus;
+        if (id === "tql" && quoteStatus === 400) {
+          providerNotices[id] = `TQL 拒绝本次询价（HTTP 400）。请核对发货日期 ${readyDate}、地址及货物资料，可改选可提货的工作日重试。 / TQL rejected the quote (HTTP 400). Review pickup date ${readyDate}, locations and freight; try an available business day.`;
+        } else if (diagnostic && id === "tql") {
           // Never surface identity response values, carrier payloads, or credentials.
           const message = error instanceof Error ? error.message : "";
-          const quoteStatus = (error as { quoteHttpStatus?: unknown } | null)?.quoteHttpStatus;
           providerNotices[id] = /^TQL authentication returned HTTP/.test(message) ? message
             : typeof quoteStatus === "number" ? `TQL quote returned HTTP ${quoteStatus}. Authentication completed; the quoting endpoint rejected the request.`
             : "TQL request could not complete. Check connectivity and server configuration.";
