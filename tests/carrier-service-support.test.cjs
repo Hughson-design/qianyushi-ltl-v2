@@ -77,11 +77,11 @@ test('overlength rejection is visible even with zero rates and makes no carrier 
 });
 
 
-test('isolated TQL diagnosis calls no other providers, in JSON and stream modes', async () => {
-  for (const stream of [false, true]) {
-    const h = routeHarness(), response = await h.post([], stream, 'tql');
+test('isolated Priority1 and TQL diagnosis call only the selected provider, in JSON and stream modes', async () => {
+  for (const stream of [false, true]) for (const provider of ['priority1', 'tql']) {
+    const h = routeHarness(), response = await h.post([], stream, provider);
     const data = stream ? (await response.text()).trim().split('\n').map(JSON.parse).find(e => e.type === 'result').data : await response.json();
-    assert.deepEqual(h.calls, ['tql']); assert.equal(data.rates.length, 1);
+    assert.deepEqual(h.calls, [provider]); assert.equal(data.rates.length, 1);
   }
 });
 test('isolated diagnosis is admin-only, rejects arbitrary selectors, and respects disabled TQL', async () => {

@@ -174,7 +174,7 @@ async function quoteResponse(request: Request, emit?: (event: object) => void) {
     if (diagnostic && (auth.session.role !== "admin" || request.headers.get("origin") !== new URL(request.url).origin)) {
       return NextResponse.json({ error: "Administrator access from this website is required for isolated diagnosis." }, { status: 403 });
     }
-    if (diagnostic && body.onlyProvider !== "tql") return NextResponse.json({ error: "Only TQL isolated diagnosis is supported." }, { status: 400 });
+    if (diagnostic && !["priority1", "tql"].includes(body.onlyProvider)) return NextResponse.json({ error: "Only Priority1 or TQL isolated diagnosis is supported." }, { status: 400 });
     const originZip = String(body.originZip || "").trim();
     const destinationZip = String(body.destinationZip || "").trim();
     const readyDate = String(body.readyDate || "").trim();
@@ -208,7 +208,7 @@ async function quoteResponse(request: Request, emit?: (event: object) => void) {
     const providerErrors: Record<string, string> = {};
     const providerNotices: Record<string, string> = {};
     const batches = await Promise.all(providers.map(async ({ id, enabled, getRates }) => {
-      if (!enabled || (diagnostic && id !== "tql")) {
+      if (!enabled || (diagnostic && id !== body.onlyProvider)) {
         emit?.({ type: "provider", id, status: "disabled" });
         return [];
       }

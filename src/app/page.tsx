@@ -1113,7 +1113,8 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
         body: JSON.stringify({
-          ...(new URLSearchParams(window.location.search).get("rateProvider") === "tql" ? { onlyProvider: "tql" } : {}),
+          ...(["priority1", "tql"].includes(new URLSearchParams(window.location.search).get("rateProvider") || "")
+            ? { onlyProvider: new URLSearchParams(window.location.search).get("rateProvider") } : {}),
           language,
           originZip: parsed?.originZip ?? origin,
           destinationZip: parsed?.destinationZip ?? destination,
