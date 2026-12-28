@@ -302,7 +302,13 @@ async function verifyTqlBooking(poNumber: string, quote: StoredQuote) {
   const state = String(tracking.status || "").toLowerCase().replace(/[^a-z]/g, "");
   const matches = (kind: string, party: ShipmentParty) => tracking.stops.some((stop: { stopType: string; zip: string; state: string; city: string }) =>
     stop.stopType.toLowerCase() === kind && stop.zip === party.zip && stop.state.toUpperCase() === party.state.toUpperCase() && !!stop.city.trim());
-  if (tracking.httpStatus !== 200 || !["tendered", "intransit", "delivered"].includes(state) || !matches("pick", quote.sender) || !matches("drop", quote.receiver)) {
+  // Live tracking may omit stop city/state/ZIP even for a valid shipment.
+  // Its documented firstPick/lastDrop still identify the operational route.
+  const place = (value: string | null) => String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+  const hasStopLocations = tracking.stops.some((stop: { city: string; state: string; zip: string }) => !!(stop.city || stop.state || stop.zip));
+  const routeMatches = (matches("pick", quote.sender) && matches("drop", quote.receiver)) ||
+    (!hasStopLocations && place(tracking.firstPick) === place(`${quote.sender.city}, ${quote.sender.state}`) && place(tracking.lastDrop) === place(`${quote.receiver.city}, ${quote.receiver.state}`));
+  if (tracking.httpStatus !== 200 || !["tendered", "intransit", "delivered"].includes(state) || !routeMatches) {
     throw new Error("TQL returned a PO but its shipment details are not verified. Keep the reservation pending; do not tender again.");
   }
 }
