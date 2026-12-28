@@ -50,6 +50,10 @@ test('dispatch uses the selected quote ID carrying the priced accessorial, witho
     return url.endsWith('/status') ? new Response(null, { status: 404 }) : Response.json({ id: 123, shipmentIdentifiers: [{ type: 'BILL_OF_LADING', value: 'fixture-bol' }] });
   } });
   const party = { company: 'Fixture', contact: 'Fixture', address1: 'Fixture', city: 'Fixture', state: 'CA', zip: '91710', phone: '5572145975' };
-  const result = await carrier.dispatchPriority1Shipment({ id: 'fixture', services: ['Limited access'], provider_ref: { quoteId: 202, limitedAccessCode: 'LTDDEL' }, sender: party, receiver: party, freight_items: [], transit: '4 days', ready_date: '2026-11-30', pickup_ready_time: '09:00', pickup_close_time: '16:00' });
+  const freight = [{ declaredValue: 2500, packaging: 'Pallet', pallets: 1, pieces: 1, totalWeight: 264, length: 100, width: 40, height: 30, freightClass: 125, stackable: false }];
+  const result = await carrier.dispatchPriority1Shipment({ id: 'fixture', services: ['Limited access'], provider_ref: { quoteId: 202, limitedAccessCode: 'LTDDEL' }, sender: party, receiver: party, freight_items: freight, transit: '4 days', ready_date: '2026-11-30', pickup_ready_time: '09:00', pickup_close_time: '16:00' });
   assert.equal(result.bolNumber, 'fixture-bol'); assert.equal(requests[1].body.quoteId, 202);
+  assert.equal(requests[1].body.insuranceAmount, 0, 'cargo value must not silently purchase insurance');
+  assert.equal(freight[0].declaredValue, 2500, 'retain declared cargo value');
+  assert.equal(requests[1].body.lineItems[0].totalWeight, 264);
 });

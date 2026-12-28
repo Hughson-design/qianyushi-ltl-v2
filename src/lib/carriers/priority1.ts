@@ -212,7 +212,9 @@ export async function dispatchPriority1Shipment(quote: StoredQuote, reconcileOnl
       deliveryWindow: { date: addBusinessDays(quote.ready_date, transitDays), startTime: quote.receiver.deliveryStartTime || "08:00", endTime: quote.receiver.deliveryEndTime || "17:00" },
       shipmentIdentifiers: [{ type: "CUSTOMER_REFERENCE", value: reference, primaryForType: false }],
       quoteId: Number(quote.provider_ref.quoteId),
-      insuranceAmount: quote.freight_items.reduce((sum, item) => sum + (Number(item.declaredValue) || 0), 0),
+      // Priority1 insuranceAmount PURCHASES insurance; declared cargo value is
+      // not consent to buy coverage. No insurance premium is quoted in this flow.
+      insuranceAmount: 0,
     }),
     cache: "no-store",
   });
