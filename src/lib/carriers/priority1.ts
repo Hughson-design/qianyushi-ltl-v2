@@ -153,26 +153,31 @@ export async function inspectPriority1Shipment(quoteId: string) {
 
 // Documents may be available before the carrier returns pickup confirmation.
 // Resolve the BOL from the full system reference, never a user-entered PO.
-export async function getPriority1BolDocument(quoteId: string, expectedBol?: string | null): Promise<string | null> {
+export async function inspectPriority1BolDocument(quoteId: string, expectedBol?: string | null): Promise<{ url: string | null; reason: string; httpStatus?: number; imageType?: unknown; format?: unknown; returnedBol?: unknown; host?: string }> {
   const result = await inspectPriority1Shipment(quoteId);
-  if (result.httpStatus !== 200 || result.shipments.length !== 1) return null;
+  if (result.httpStatus !== 200 || result.shipments.length !== 1) return { url: null, reason: "Shipment reference is not unique or unavailable" };
   const shipment = result.shipments[0];
-  if (!shipment.shipmentIdentifiers.some((item: { type: string; value: string }) => item.type === "CUSTOMER_REFERENCE" && item.value === result.reference)) return null;
+  if (!shipment.shipmentIdentifiers.some((item: { type: string; value: string }) => item.type === "CUSTOMER_REFERENCE" && item.value === result.reference)) return { url: null, reason: "Shipment reference mismatch" };
   const bol = shipment.shipmentIdentifiers.find((item: { type: string; value: string }) => item.type === "BILL_OF_LADING")?.value;
-  if (!bol || (expectedBol && bol !== expectedBol)) return null;
+  if (!bol || (expectedBol && bol !== expectedBol)) return { url: null, reason: "BOL identifier missing or mismatched" };
   const response = await fetch(`${priority1Base()}/v2/ltl/shipments/images`, {
     method: "POST", headers: priority1Headers(), cache: "no-store", signal: AbortSignal.timeout(15000),
     body: JSON.stringify({ shipmentImageTypeId: "BillOfLading", imageFormatTypeId: "PDF", bolNumber: bol }),
   });
-  if (!response.ok) return null;
+  if (!response.ok) return { url: null, reason: "Image request rejected", httpStatus: response.status };
   const data = await response.json();
-  if (data.bolNumber && data.bolNumber !== bol) return null;
-  if (data.shipmentImageTypeId !== "BillOfLading" || data.imageFormatTypeId !== "PDF") return null;
+  const metadata = { httpStatus: response.status, imageType: data.shipmentImageTypeId ?? null, format: data.imageFormatTypeId ?? null, returnedBol: data.bolNumber ?? null };
+  if (data.bolNumber && data.bolNumber !== bol) return { url: null, reason: "Returned BOL mismatch", ...metadata };
+  if (data.shipmentImageTypeId !== "BillOfLading" || data.imageFormatTypeId !== "PDF") return { url: null, reason: "Returned document type mismatch", ...metadata };
   try {
     const url = new URL(data.imageUrl);
-    if (url.protocol !== "https:" || url.username || url.password || !["priority1.blob.core.windows.net", "priority1.com", "www.priority1.com", "dashboard.priority1.com"].includes(url.hostname)) return null;
-    return url.href;
-  } catch { return null; }
+    if (url.protocol !== "https:" || url.username || url.password || !["priority1.blob.core.windows.net", "priority1.com", "www.priority1.com", "dashboard.priority1.com"].includes(url.hostname)) return { url: null, reason: "Untrusted document URL", host: url.hostname, ...metadata };
+    return { url: url.href, reason: "Available", ...metadata };
+  } catch { return { url: null, reason: "Document URL missing or invalid", ...metadata }; }
+}
+
+export async function getPriority1BolDocument(quoteId: string, expectedBol?: string | null): Promise<string | null> {
+  return (await inspectPriority1BolDocument(quoteId, expectedBol)).url;
 }
 
 export async function dispatchPriority1Shipment(quote: StoredQuote, reconcileOnly = false): Promise<ShipmentBookingResult> {

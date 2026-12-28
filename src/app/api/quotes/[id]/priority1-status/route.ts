@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/auth-server";
 import { supabaseRequest } from "@/lib/supabase-server";
-import { inspectPriority1Shipment } from "@/lib/carriers/priority1";
+import { inspectPriority1Shipment, inspectPriority1BolDocument } from "@/lib/carriers/priority1";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -20,6 +20,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     return json({ saved: {
       id: quote.id, quoteNumber: quote.quote_number, status: quote.status, route: [quote.origin_zip, quote.destination_zip],
       readyDate: quote.ready_date, price: quote.price, bolNumber: quote.bol_number, carrierQuoteId: quote.provider_ref?.quoteId,
-    }, priority1: await inspectPriority1Shipment(id) });
+    }, priority1: await inspectPriority1Shipment(id),
+      ...(new URL(_request.url).searchParams.get("document") === "true" ? { document: await inspectPriority1BolDocument(id, quote.bol_number) } : {}) });
   } catch { return json({ error: "Priority1 read-only verification could not complete. No shipment or balance was changed." }, 502); }
 }
