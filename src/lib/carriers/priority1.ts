@@ -151,6 +151,30 @@ export async function inspectPriority1Shipment(quoteId: string) {
   };
 }
 
+// Documents may be available before the carrier returns pickup confirmation.
+// Resolve the BOL from the full system reference, never a user-entered PO.
+export async function getPriority1BolDocument(quoteId: string, expectedBol?: string | null): Promise<string | null> {
+  const result = await inspectPriority1Shipment(quoteId);
+  if (result.httpStatus !== 200 || result.shipments.length !== 1) return null;
+  const shipment = result.shipments[0];
+  if (!shipment.shipmentIdentifiers.some((item: { type: string; value: string }) => item.type === "CUSTOMER_REFERENCE" && item.value === result.reference)) return null;
+  const bol = shipment.shipmentIdentifiers.find((item: { type: string; value: string }) => item.type === "BILL_OF_LADING")?.value;
+  if (!bol || (expectedBol && bol !== expectedBol)) return null;
+  const response = await fetch(`${priority1Base()}/v2/ltl/shipments/images`, {
+    method: "POST", headers: priority1Headers(), cache: "no-store", signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({ shipmentImageTypeId: "BillOfLading", imageFormatTypeId: "PDF", bolNumber: bol }),
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  if (data.bolNumber && data.bolNumber !== bol) return null;
+  if (data.shipmentImageTypeId !== "BillOfLading" || data.imageFormatTypeId !== "PDF") return null;
+  try {
+    const url = new URL(data.imageUrl);
+    if (url.protocol !== "https:" || url.username || url.password || !["priority1.blob.core.windows.net", "priority1.com", "www.priority1.com", "dashboard.priority1.com"].includes(url.hostname)) return null;
+    return url.href;
+  } catch { return null; }
+}
+
 export async function dispatchPriority1Shipment(quote: StoredQuote, reconcileOnly = false): Promise<ShipmentBookingResult> {
   if (!reconcileOnly && quote.services?.includes("Limited access") && quote.provider_ref?.limitedAccessCode !== "LTDDEL") {
     throw new NoShipmentSubmissionError("Limited access 报价需重新获取，请复制并重新报价。 / Get fresh Priority1 rates including Limited Access before booking.");

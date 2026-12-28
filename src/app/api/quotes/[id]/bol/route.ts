@@ -62,7 +62,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           return NextResponse.json({ error: "This reservation changed while processing. Refresh the quote to check its current state." }, { status: 409 });
         }
       }
-      return NextResponse.json({ reconciliationRequired: true, error: "Carrier booking is not confirmed. The deposit remains reserved and the quote remains pending. Do not create another shipment. Ask an administrator to reconcile carrier records." }, { status: 409 });
+      return NextResponse.json({ reconciliationRequired: true, error: reconcile && quote.provider === "priority1"
+        ? "P1 尚未返回完整确认信息，押金继续预留；可点击下载 BOL 查询已有文件，请勿重复下单。 / P1 confirmation is incomplete; deposit remains reserved. Use Download BOL to check existing documents; do not rebook."
+        : "Carrier booking is not confirmed. The deposit remains reserved and the quote remains pending. Do not create another shipment. Ask an administrator to reconcile carrier records." }, { status: 409 });
     }
 
     const complete = await supabaseRpc("complete_quote_bol", {
