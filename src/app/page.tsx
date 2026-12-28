@@ -352,7 +352,7 @@ export default function Home() {
   const pickerCategory = addressBookTarget === "sender" || addressBookTarget === "route-origin" ? "sender" : "receiver";
   const pickerAddresses = addressBookEntries.filter((entry) => !entry.category || entry.category === "both" || entry.category === pickerCategory);
   const tx = (english: string) => language === "zh" ? chineseTranslations[english] || english : english;
-  const statusLabel = (status: string) => language === "zh" ? ({ draft: "草稿", booking: "待核对（押金已预留）", booked: "已生成 BOL", void: "已取消" }[status] || status) : status;
+  const statusLabel = (status: string, hasBol = false) => status === "booking" ? (language === "zh" ? (hasBol ? "BOL 已生成，提货待确认" : "等待承运商确认") : (hasBol ? "BOL issued; pickup pending" : "Awaiting carrier confirmation")) : language === "zh" ? ({ draft: "草稿", booked: "已生成 BOL", void: "已取消" }[status] || status) : status;
   const helpItems = platformHelp[language];
 
   function toggleLanguage() {
@@ -400,6 +400,43 @@ export default function Home() {
       document.removeEventListener("visibilitychange", verifySession);
     };
   }, [authState]);
+
+  useEffect(() => {
+    if (authState !== "ready" || (view !== "quotes" && view !== "orders")) return;
+    let disposed = false;
+    let running = false;
+    let lastStarted = 0;
+    const controller = new AbortController();
+    async function syncPending() {
+      if (disposed || running || document.visibilityState !== "visible" || Date.now() - lastStarted < 50_000) return;
+      running = true;
+      lastStarted = Date.now();
+      try {
+        await fetch("/api/quotes/sync", { method: "POST", signal: controller.signal });
+        const response = await fetch("/api/quotes", { cache: "no-store", signal: controller.signal });
+        if (response.ok && !disposed) {
+          const data = await response.json();
+          if (!disposed && Array.isArray(data.quotes)) {
+            setSavedQuotes(data.quotes);
+            setSelectedOrder(current => current ? data.quotes.find((item: SavedQuote) => item.id === current.id) || current : null);
+          }
+        }
+      } catch {
+        // Keep existing records and retry on the next visible-page check.
+      } finally { running = false; }
+    }
+    void syncPending();
+    const timer = window.setInterval(() => void syncPending(), 60_000);
+    window.addEventListener("focus", syncPending);
+    document.addEventListener("visibilitychange", syncPending);
+    return () => {
+      disposed = true;
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", syncPending);
+      document.removeEventListener("visibilitychange", syncPending);
+    };
+  }, [authState, view, authUser?.userId, authUser?.customerId]);
 
   async function checkSession() {
     try {
@@ -462,7 +499,7 @@ export default function Home() {
     return savedQuotes.filter((quote) => [quote.quote_number, quote.bol_number, quote.reference, quote.origin_zip, quote.destination_zip, quote.receiver?.company, quote.carrier].some((value) => String(value || "").toLowerCase().includes(query)));
   }, [historySearch, savedQuotes]);
   const sortedQuotes = useMemo(() => sortHistory(filteredQuotes, quoteSort, language === "zh" ? { draft: "草稿", booking: "待核对（押金已预留）", booked: "已生成 BOL", void: "已取消" } : {}), [filteredQuotes, quoteSort, language]);
-  const filteredOrders = useMemo(() => sortHistory(filteredQuotes.filter((quote) => quote.status === "booked" || quote.status === "void"), shipmentSort, {}), [filteredQuotes, shipmentSort]);
+  const filteredOrders = useMemo(() => sortHistory(filteredQuotes.filter((quote) => quote.status === "booked" || quote.status === "void" || (quote.status === "booking" && !!quote.bol_number)), shipmentSort, {}), [filteredQuotes, shipmentSort]);
 
   function historyHeader(key: HistorySortKey, label: string, shipment = false) {
     const sort = shipment ? shipmentSort : quoteSort;
@@ -1610,7 +1647,7 @@ export default function Home() {
                       <td>{quote.receiver?.company || "—"}</td>
                       <td><strong>{quote.carrier}</strong><small>{quote.service}</small></td>
                       <td>{quote.ready_date || "—"}</td>
-                      <td><span className={`quote-status ${quote.status}`}>{statusLabel(quote.status)}</span></td>
+                      <td><span className={`quote-status ${quote.status}`}>{statusLabel(quote.status, !!quote.bol_number)}</span></td>
                       <td className="quote-price">${Number(quote.price).toFixed(2)}</td>
                       <td><div className="quote-actions">{authUser?.role === "admin" && <button type="button" className="secondary-action" onClick={() => setReleaseQuoteId(quote.id)}>{language === "zh" ? (quote.status === "booking" ? "释放预留 / 审计" : "释放记录") : (quote.status === "booking" ? "Release / audit" : "Release audit")}</button>}{quote.status === "booking" && (authUser?.role === "admin" ? <button type="button" disabled={quoteActionId === quote.id} onClick={() => void generateBol(quote.id, true)}>{language === "zh" ? "核对已有运单" : "Reconcile existing shipment"}</button> : <span>{language === "zh" ? "请联系管理员核对；勿重复下单" : "Contact an administrator; do not rebook"}</span>)}{quote.status === "draft" && (authUser?.canSelfBook ? <button type="button" onClick={() => confirmAndGenerateBol(quote)} disabled={quoteActionId === quote.id}>{quoteActionId === quote.id ? (language === "zh" ? "生成中…" : "Generating…") : tx("Generate BOL")}</button> : <span>{tx("BOL approval required")}</span>)}{quote.status === "booked" && <>{quote.bol_url || quote.provider === "priority1" ? <a href={quote.provider === "priority1" ? `/api/quotes/${quote.id}/document` : quote.bol_url || ""} target="_blank" rel="noreferrer">{tx("Download BOL")}</a> : <span className="bol-number">BOL {quote.bol_number}</span>}<button type="button" className="void-button" onClick={() => void voidShipment(quote)} disabled={!authUser?.canSelfBook || quoteActionId === quote.id}>{quoteActionId === quote.id ? (language === "zh" ? "取消中…" : "Cancelling…") : tx("Void shipment")}</button></>}{quote.status === "booking" && <>{quote.provider === "priority1" && <a href={`/api/quotes/${quote.id}/document`} target="_blank" rel="noreferrer">{tx("Download BOL")}</a>}<span>{language === "zh" ? "等待承运商确认；勿重复下单" : "Awaiting carrier confirmation; do not rebook"}</span></>}{quote.status === "void" && <span>{tx("Pickup cancelled")}</span>}<button type="button" className="secondary-action" disabled={quote.status === "booking"} onClick={() => copyQuoteForRequote(quote)}>{tx("Copy & requote")}</button></div></td>
                     </tr>
@@ -1626,7 +1663,7 @@ export default function Home() {
           {savedQuotesError && <p className="quotes-error" role="alert">{savedQuotesError}</p>}
           {savedQuotesNotice && <p className="quotes-success" role="status">{savedQuotesNotice}</p>}
           <section className="panel saved-quotes-panel">
-            {savedQuotesLoading ? <p className="quotes-empty">{tx("Loading shipments…")}</p> : filteredOrders.length === 0 ? <div className="quotes-empty"><strong>{tx(historySearch ? "No matching orders." : "No orders yet.")}</strong><span>{historySearch ? tx("Try another search.") : language === "zh" ? "生成 BOL 后，运单会显示在这里。" : "Shipments appear after a BOL is generated."}</span></div> : <div className="quotes-table-wrap"><table className="quotes-table orders-table"><thead><tr>{historyHeader("bol_number", "BOL", true)}{historyHeader("reference", "Reference / PO", true)}{historyHeader("origin_zip", language === "zh" ? "发货邮编" : "Origin ZIP", true)}{historyHeader("destination_zip", language === "zh" ? "收货邮编" : "Destination ZIP", true)}{historyHeader("customer", tx("Customer"), true)}{historyHeader("carrier", tx("Carrier"), true)}{historyHeader("ready_date", tx("Ship date"), true)}{historyHeader("status", tx("Status"), true)}{historyHeader("price", tx("Price"), true)}<th scope="col">{tx("Action")}</th></tr></thead><tbody>{filteredOrders.map((quote) => <tr key={quote.id}><td><strong>{quote.bol_number || "—"}</strong><small>{quote.quote_number}</small></td><td>{quote.reference}</td><td className="shipment-zip">{quote.origin_zip || "—"}</td><td className="shipment-zip">{quote.destination_zip || "—"}</td><td>{quote.receiver?.company || "—"}</td><td><strong>{quote.carrier}</strong><small>{quote.service}</small></td><td>{quote.ready_date || "—"}</td><td><span className={`quote-status ${quote.status}`}>{quote.status}</span></td><td className="quote-price">${Number(quote.price).toFixed(2)}</td><td><div className="quote-actions order-actions"><button type="button" onClick={() => setSelectedOrder(quote)}>{tx("View details")}</button><details><summary>{language === "zh" ? "更多" : "More"}</summary><div className="order-action-options">{quote.bol_url && <a href={quote.bol_url} target="_blank" rel="noreferrer">{tx("Download BOL")}</a>}{quote.status === "booked" && quote.bol_number && <button type="button" onClick={() => { if (!printBol(quote)) window.alert(language === "zh" ? "请允许弹出窗口后重试。" : "Allow pop-ups and try again."); }}>{language === "zh" ? "打印 BOL" : "Print BOL"}</button>}{quote.status === "booked" && quote.bol_number && <button type="button" onClick={() => { if (!printShippingLabel(quote)) window.alert(language === "zh" ? "请允许弹出窗口后重试。" : "Allow pop-ups and try again."); }}>{language === "zh" ? "打印运输标签" : "Pallet Label"}</button>}{quote.status === "booked" ? <button type="button" className="void-button" onClick={() => void voidShipment(quote)} disabled={!authUser?.canSelfBook || quoteActionId === quote.id}>{quoteActionId === quote.id ? (language === "zh" ? "取消中…" : "Cancelling…") : tx("Void shipment")}</button> : <span>{tx("Pickup cancelled")}</span>}<button type="button" className="secondary-action" disabled={quote.status === "booking"} onClick={() => copyQuoteForRequote(quote)}>{tx("Copy & requote")}</button></div></details></div></td></tr>)}</tbody></table></div>}
+            {savedQuotesLoading ? <p className="quotes-empty">{tx("Loading shipments…")}</p> : filteredOrders.length === 0 ? <div className="quotes-empty"><strong>{tx(historySearch ? "No matching orders." : "No orders yet.")}</strong><span>{historySearch ? tx("Try another search.") : language === "zh" ? "生成 BOL 后，运单会显示在这里。" : "Shipments appear after a BOL is generated."}</span></div> : <div className="quotes-table-wrap"><table className="quotes-table orders-table"><thead><tr>{historyHeader("bol_number", "BOL", true)}{historyHeader("reference", "Reference / PO", true)}{historyHeader("origin_zip", language === "zh" ? "发货邮编" : "Origin ZIP", true)}{historyHeader("destination_zip", language === "zh" ? "收货邮编" : "Destination ZIP", true)}{historyHeader("customer", tx("Customer"), true)}{historyHeader("carrier", tx("Carrier"), true)}{historyHeader("ready_date", tx("Ship date"), true)}{historyHeader("status", tx("Status"), true)}{historyHeader("price", tx("Price"), true)}<th scope="col">{tx("Action")}</th></tr></thead><tbody>{filteredOrders.map((quote) => <tr key={quote.id}><td><strong>{quote.bol_number || "—"}</strong><small>{quote.quote_number}</small></td><td>{quote.reference}</td><td className="shipment-zip">{quote.origin_zip || "—"}</td><td className="shipment-zip">{quote.destination_zip || "—"}</td><td>{quote.receiver?.company || "—"}</td><td><strong>{quote.carrier}</strong><small>{quote.service}</small></td><td>{quote.ready_date || "—"}</td><td><span className={`quote-status ${quote.status}`}>{statusLabel(quote.status, !!quote.bol_number)}</span></td><td className="quote-price">${Number(quote.price).toFixed(2)}</td><td><div className="quote-actions order-actions"><button type="button" onClick={() => setSelectedOrder(quote)}>{tx("View details")}</button><details><summary>{language === "zh" ? "更多" : "More"}</summary><div className="order-action-options">{(quote.bol_url || quote.provider === "priority1") && <a href={quote.provider === "priority1" ? `/api/quotes/${quote.id}/document` : quote.bol_url || ""} target="_blank" rel="noreferrer">{tx("Download BOL")}</a>}{quote.status === "booked" && quote.bol_number && <button type="button" onClick={() => { if (!printBol(quote)) window.alert(language === "zh" ? "请允许弹出窗口后重试。" : "Allow pop-ups and try again."); }}>{language === "zh" ? "打印 BOL" : "Print BOL"}</button>}{quote.status === "booked" && quote.bol_number && <button type="button" onClick={() => { if (!printShippingLabel(quote)) window.alert(language === "zh" ? "请允许弹出窗口后重试。" : "Allow pop-ups and try again."); }}>{language === "zh" ? "打印运输标签" : "Pallet Label"}</button>}{quote.status === "booked" ? <button type="button" className="void-button" onClick={() => void voidShipment(quote)} disabled={!authUser?.canSelfBook || quoteActionId === quote.id}>{quoteActionId === quote.id ? (language === "zh" ? "取消中…" : "Cancelling…") : tx("Void shipment")}</button> : <span>{quote.status === "void" ? tx("Pickup cancelled") : statusLabel(quote.status, !!quote.bol_number)}</span>}<button type="button" className="secondary-action" disabled={quote.status === "booking"} onClick={() => copyQuoteForRequote(quote)}>{tx("Copy & requote")}</button></div></details></div></td></tr>)}</tbody></table></div>}
           </section>
         </div>
 
@@ -1733,11 +1770,11 @@ export default function Home() {
         <div className="address-book-backdrop" role="presentation" onMouseDown={() => setSelectedOrder(null)}>
           <section className="order-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="order-detail-title" onMouseDown={(event) => event.stopPropagation()}>
             <header><div><p className="eyebrow">{language === "zh" ? "运输详情" : "SHIPMENT DETAILS"}</p><h2 id="order-detail-title">{selectedOrder.bol_number || selectedOrder.quote_number}</h2><span>{selectedOrder.carrier} · {selectedOrder.service}</span></div><button type="button" onClick={() => setSelectedOrder(null)} aria-label="Close order details">×</button></header>
-            <div className="order-summary-grid"><div><span>{tx("Status")}</span><strong className={`quote-status ${selectedOrder.status}`}>{statusLabel(selectedOrder.status)}</strong></div><div><span>Reference / PO</span><strong>{selectedOrder.reference || "—"}</strong></div><div><span>{tx("Ship date")}</span><strong>{selectedOrder.ready_date || "—"}</strong></div><div><span>{tx("Total")}</span><strong>${Number(selectedOrder.price).toFixed(2)}</strong></div></div>
+            <div className="order-summary-grid"><div><span>{tx("Status")}</span><strong className={`quote-status ${selectedOrder.status}`}>{statusLabel(selectedOrder.status, !!selectedOrder.bol_number)}</strong></div><div><span>Reference / PO</span><strong>{selectedOrder.reference || "—"}</strong></div><div><span>{tx("Ship date")}</span><strong>{selectedOrder.ready_date || "—"}</strong></div><div><span>{tx("Total")}</span><strong>${Number(selectedOrder.price).toFixed(2)}</strong></div></div>
             <div className="order-parties"><article><span>{tx("Shipper")}</span><strong>{selectedOrder.sender.company}</strong><p>{selectedOrder.sender.address1}{selectedOrder.sender.address2 ? `, ${selectedOrder.sender.address2}` : ""}<br />{selectedOrder.sender.city}, {selectedOrder.sender.state} {selectedOrder.sender.zip}<br />{selectedOrder.sender.contact} · {selectedOrder.sender.phone}</p></article><article><span>{tx("Consignee")}</span><strong>{selectedOrder.receiver.company}</strong><p>{selectedOrder.receiver.address1}{selectedOrder.receiver.address2 ? `, ${selectedOrder.receiver.address2}` : ""}<br />{selectedOrder.receiver.city}, {selectedOrder.receiver.state} {selectedOrder.receiver.zip}<br />{selectedOrder.receiver.contact} · {selectedOrder.receiver.phone}{selectedOrder.receiver.deliveryStartTime && <><br />{language === "zh" ? "送货时间（收货地）" : "Delivery hours (local)"}: {selectedOrder.receiver.deliveryStartTime}–{selectedOrder.receiver.deliveryEndTime}</>}</p></article></div>
             <div className="order-freight"><h3>{tx("Freight")}</h3>{selectedOrder.freight_items.map((item, index) => <div key={`${selectedOrder.id}-${index}`}><strong>{language === "zh" ? "货物行" : "Line"} {index + 1} · {item.pallets} {item.packaging} · {item.pieces ?? item.pallets} {language === "zh" ? "件" : "pieces"}</strong><span>{item.length} × {item.width} × {item.height} in · {item.unitWeight} lb {language === "zh" ? "每托" : "each"} · {item.totalWeight ?? Math.ceil(Number(item.pallets) * Number(item.unitWeight))} lb {language === "zh" ? "总重" : "total"} · Class {item.freightClass || "—"}{item.nmfc ? ` · NMFC ${item.nmfc}` : ""}</span><small>{item.commodity || (language === "zh" ? "未填写品名" : "Commodity not provided")}{item.hazmat ? (language === "zh" ? " · 危险品" : " · Hazmat") : ""}{item.stackable ? (language === "zh" ? " · 可堆叠" : " · Stackable") : (language === "zh" ? " · 不可堆叠" : " · Non-stackable")}</small></div>)}</div>
             {selectedOrder.services?.length > 0 && <div className="order-services"><h3>{tx("Additional services")}</h3><p>{selectedOrder.services.map(tx).join(" · ")}</p></div>}
-            <footer>{selectedOrder.bol_url && <a href={selectedOrder.bol_url} target="_blank" rel="noreferrer">{tx("Download BOL")}</a>}<button type="button" className="secondary-action" onClick={() => copyQuoteForRequote(selectedOrder)}>{tx("Copy & requote")}</button>{selectedOrder.status === "booked" && <button type="button" className="void-button" onClick={() => void voidShipment(selectedOrder)} disabled={quoteActionId === selectedOrder.id}>{quoteActionId === selectedOrder.id ? (language === "zh" ? "取消中…" : "Cancelling…") : tx("Void shipment")}</button>}</footer>
+            <footer>{(selectedOrder.bol_url || selectedOrder.provider === "priority1") && <a href={selectedOrder.provider === "priority1" ? `/api/quotes/${selectedOrder.id}/document` : selectedOrder.bol_url || ""} target="_blank" rel="noreferrer">{tx("Download BOL")}</a>}<button type="button" className="secondary-action" disabled={selectedOrder.status === "booking"} onClick={() => copyQuoteForRequote(selectedOrder)}>{tx("Copy & requote")}</button>{selectedOrder.status === "booked" && <button type="button" className="void-button" onClick={() => void voidShipment(selectedOrder)} disabled={quoteActionId === selectedOrder.id}>{quoteActionId === selectedOrder.id ? (language === "zh" ? "取消中…" : "Cancelling…") : tx("Void shipment")}</button>}</footer>
           </section>
         </div>
       )}

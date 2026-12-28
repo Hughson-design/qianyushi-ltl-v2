@@ -309,3 +309,9 @@ TQL_BOL_EMAIL 支持逗号、分号或换行分隔多个邮箱，按独立地址
 ### Priority1 只读核查
 
 新增管理员 /api/quotes/[id]/priority1-status，按系统唯一 Reference 查询现有运单，输出 P1 HTTP 状态、运单标识及提示，区分 BOL／Pickup 缺失。仅调用 status，不 dispatch、不取消、不改变资金。100 项离线测试及构建通过，无需 SQL。
+
+### Pending booking synchronization
+
+Saved Quotes and Shipments check existing pending bookings when opened, then every 60 seconds while the page is visible. Returning to the page triggers a check (50-second cooldown). Closing the page stops polling; reopening resumes it. POST /api/quotes/sync scopes records to the signed-in workspace and checks up to five pending records per batch, rotating checks. No dispatch, tender, new reservation, refund, or cancellation occurs in this flow.
+
+Priority1 BOL identifiers are saved separately from pickup confirmation, so pending shipments with a BOL appear in Shipments and retain document downloads. Only a unique matching system reference plus confirmed carrier status or pickup confirmation finalizes the existing booking. Unknown, canceled, ambiguous, and failed lookups keep reservations pending. TQL and WWEX use their existing reconcile-only lookups.
