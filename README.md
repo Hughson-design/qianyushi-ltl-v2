@@ -301,3 +301,7 @@ Overlength freight在四个平台均暂停自动报价并提示人工核实，�
 ### TQL BOL 多收件人
 
 TQL_BOL_EMAIL 支持逗号、分号或换行分隔多个邮箱，按独立地址数组传入 customerEmailAddresses；默认配置优先，否则依次使用发货人或收货人邮箱。登录邮箱不自动作为文档收件人。地址格式在押金预留前检查；缺少 carrierPriceId 与缺少接收邮箱分别提示。95 项离线测试及构建通过。生产默认收件人需在 Vercel 保存 TQL_BOL_EMAIL 后重新部署生效；本次未真实出单或发送邮件。
+
+### TQL 只读核查
+
+管理员可通过 /api/quotes/[id]/tql-status 对比本站保存资料与 TQL GetQuote、Tracking 的实际返回。只访问对应报价和返回 PO 的追踪记录，不 tender、不重发邮件、不取消或改变资金。验证返回 quoteId／poNumber，白名单输出地址、货物、服务、状态及时间，不输出凭据或签名证明；不把配置邮箱或 Tendered 当作邮件送达证据。98 项离线测试及构建通过，无需 SQL。

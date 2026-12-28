@@ -312,3 +312,58 @@ export async function dispatchTqlShipment(quote: StoredQuote, reconcileOnly = fa
 export async function cancelTqlShipment() {
   throw new Error("TQL does not provide a cancellation API. Contact TQL to cancel the shipment and pickup; the deposit has not been refunded.");
 }
+
+// Read-only reconciliation evidence. Never tenders, cancels, sends email or changes funds.
+export async function inspectTqlShipment(quoteId: number) {
+  if (!Number.isSafeInteger(quoteId) || quoteId <= 0) throw new Error("Invalid TQL quote reference.");
+  const config = configuration();
+  const requestHeaders = await headers();
+  const response = await fetch(`${config.apiBase}/quotes/${quoteId}`, {
+    headers: requestHeaders, cache: "no-store", signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) throw new Error(`TQL quote lookup returned HTTP ${response.status}.`);
+  const data = await response.json();
+  const content = data?.content;
+  if (!content || Number(content.quoteId) !== quoteId) throw new Error("TQL quote lookup did not return the requested quote.");
+  const pick = (value: unknown, keys: string[]) => {
+    const object = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+    return Object.fromEntries(keys.map(key => [key, ["string", "number", "boolean"].includes(typeof object[key]) ? object[key] : null]));
+  };
+  const stop = (value: Record<string, unknown> | undefined) => ({
+    ...pick(value, ["stopName", "contactName", "contactPhone", "address1", "address2", "hoursOpen", "hoursClose", "hoursClosed", "puNumber", "deliveryPO"]),
+    location: pick(value?.location, ["postalCode", "city", "state", "country"]),
+  });
+  const result = {
+    quote: {
+      ...pick(content, ["quoteId", "poNumber", "createdDate", "tenderedDate", "shipmentDate", "expirationDate", "pickLocationType", "dropLocationType"]),
+      httpStatus: response.status,
+      apiStatus: typeof data.statusCode === "number" ? data.statusCode : null,
+      errorCount: Array.isArray(content.errors) ? content.errors.length : null,
+      pickup: stop(content.pickupDetails), delivery: stop(content.deliveryDetails),
+      commodities: (Array.isArray(content.quoteCommodities) ? content.quoteCommodities : []).map((item: unknown) => pick(item, ["commodityId", "freightClassCode", "nmfc", "unitTypeCode", "description", "quantity", "weight", "dimensionLength", "dimensionWidth", "dimensionHeight", "isHazmat", "isStackable"])),
+      accessorials: (Array.isArray(content.accessorials) ? content.accessorials : []).filter((value: unknown) => typeof value === "string"),
+      carrierPrices: (Array.isArray(content.carrierPrices) ? content.carrierPrices : []).map((item: unknown) => pick(item, ["id", "carrier", "scac", "customerRate", "serviceLevel", "serviceType", "transitDays"])),
+    },
+    tracking: null as Record<string, unknown> | null,
+    emailDeliveryVerified: false,
+  };
+  const po = String(content.poNumber || "");
+  if (/^\d+$/.test(po)) {
+    const tracking = await fetch(`https://public.api.tql.com/tracking/${po}`, {
+      headers: requestHeaders, cache: "no-store", signal: AbortSignal.timeout(12000),
+    });
+    if (!tracking.ok) result.tracking = { httpStatus: tracking.status };
+    else {
+      const body = await tracking.json();
+      const record = body?.content || body;
+      if (String(record?.poNumber) !== po) throw new Error("TQL tracking did not return the requested PO.");
+      result.tracking = {
+        httpStatus: tracking.status,
+        ...pick(record, ["poNumber", "status", "firstPick", "lastDrop", "nextStop"]),
+        stops: (Array.isArray(record.stopDetails) ? record.stopDetails : []).map((value: unknown) => pick(value, ["stopType", "city", "state", "zip"])),
+        events: (Array.isArray(record.trackingDetails) ? record.trackingDetails : []).map((value: unknown) => pick(value, ["time", "status", "location"])),
+      };
+    }
+  }
+  return result;
+}
