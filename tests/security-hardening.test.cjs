@@ -9,7 +9,8 @@ function load(path, names, globals = {}) {
   return vm.runInNewContext(source + '\n;({' + names.join(',') + '})', { console, Buffer, Request, Response, URL, URLSearchParams, AbortSignal, Date, process: { env: {} }, ...globals });
 }
 const bookingErrors = load('src/lib/booking-errors.ts', ['NoShipmentSubmissionError','beforeShipmentSubmission','isNoShipmentSubmissionError','isTqlValidationRejection']);
-const safe = load('src/lib/booking-safety.ts', ['bookingParty', 'validateBooking', 'priority1BookingReference'], { ...load('src/lib/carriers/service-support.ts', ['serviceMappingIssue']), formatPhoneNumber: s => s });
+const bolEmails = load('src/lib/tql-bol-email.ts', ['tqlBolEmails']);
+const safe = load('src/lib/booking-safety.ts', ['bookingParty', 'validateBooking', 'priority1BookingReference'], { ...bolEmails, ...load('src/lib/carriers/service-support.ts', ['serviceMappingIssue']), formatPhoneNumber: s => s });
 const id = '12345678-1234-1234-1234-123456789abc';
 const party = { company: 'Test', contact: 'Test', country: 'United States', address1: '1 Test St', address2: '', zip: '90670', state: 'CA', city: 'Test', phone: '5572145975', extension: '', email: 'test@example.com' };
 test('booking contacts enforce required fields, lengths, ten digits, and discard injected fields', () => {
@@ -145,7 +146,7 @@ test('database errors are redacted except approved business errors', async () =>
 test('TQL lookup failures and read-only reconciliation never call tender', async () => {
   for (const status of [200, 500]) {
     const calls = [];
-    const api = load('src/lib/carriers/tql.ts', ['dispatchTqlShipment'], { ...bookingErrors,
+    const api = load('src/lib/carriers/tql.ts', ['dispatchTqlShipment'], { ...bolEmails, ...bookingErrors,
       process: { env: { TQL_CLIENT_ID: 'fixture', TQL_SUBSCRIPTION_KEY: 'fixture', TQL_USERNAME: 'fixture', TQL_PASSWORD: 'fixture', TQL_SCOPE: 'fixture' } },
       fetch: async url => { calls.push(url); return url.endsWith('/token') ? Response.json({ access_token: 'fixture' }) : Response.json({ content: {} }, { status }); },
     });
@@ -179,7 +180,7 @@ test('TQL auto-release needs structured rejection and a successful matching no-P
   for(const mode of ['validated','bare400','lookup500','existingPO','wrongQuote','missingPO','tenderedWithoutPO']){
     let lookups=0,tenders=0;
     const api=load('src/lib/carriers/tql.ts',['dispatchTqlShipment'],{
-      ...bookingErrors,process:{env:{TQL_CLIENT_ID:'fixture',TQL_SUBSCRIPTION_KEY:'fixture',TQL_USERNAME:'fixture',TQL_PASSWORD:'fixture',TQL_SCOPE:'fixture'}},
+      ...bolEmails, ...bookingErrors,process:{env:{TQL_CLIENT_ID:'fixture',TQL_SUBSCRIPTION_KEY:'fixture',TQL_USERNAME:'fixture',TQL_PASSWORD:'fixture',TQL_SCOPE:'fixture'}},
       fetch:async url=>{
         if(url.endsWith('/token'))return Response.json({access_token:'fixture'});
         if(url.endsWith('/tender')){tenders++;return Response.json(mode==='bare400'?{}:{statusCode:400,content:{errors:['Invalid address']}},{status:400});}

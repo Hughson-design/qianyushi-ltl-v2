@@ -1,3 +1,4 @@
+import { tqlBolEmails } from "./tql-bol-email";
 import type { ShipmentParty, StoredQuote } from "./carriers/shipment-types";
 import { formatPhoneNumber } from "./phone";
 import { serviceMappingIssue } from "./carriers/service-support";
@@ -38,7 +39,10 @@ export function validateBooking(quote: StoredQuote) {
   if (quote.freight_items.some(item => [item.length, item.width, item.height, item.pallets, item.totalWeight].some(n => !Number.isFinite(Number(n)) || Number(n) <= 0))) throw new Error("Complete freight dimensions, quantity and weight.");
   if (quote.provider === "wwex" && (!quote.provider_ref.productTransactionId || !quote.provider_ref.offerId)) throw new Error("Request fresh WWEX rates.");
   if (quote.provider !== "wwex" && (!Number.isFinite(Number(quote.provider_ref.quoteId)) || Number(quote.provider_ref.quoteId) <= 0)) throw new Error("Request fresh carrier rates.");
-  if (quote.provider === "tql" && (!quote.provider_ref.carrierPriceId || !(process.env.TQL_BOL_EMAIL || quote.sender.email || quote.receiver.email))) throw new Error("Complete the TQL quote reference and BOL email.");
+  if (quote.provider === "tql") {
+    if (!quote.provider_ref.carrierPriceId) throw new Error("The TQL carrier quote reference is missing. Copy the details and get fresh rates before booking.");
+    tqlBolEmails(process.env.TQL_BOL_EMAIL, quote.sender.email, quote.receiver.email);
+  }
 }
 
 export function priority1BookingReference(quoteId: string) {

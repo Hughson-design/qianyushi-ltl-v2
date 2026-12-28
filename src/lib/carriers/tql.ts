@@ -1,3 +1,4 @@
+import { tqlBolEmails } from "../tql-bol-email";
 import "server-only";
 import { beforeShipmentSubmission, NoShipmentSubmissionError, isTqlValidationRejection } from "../booking-errors";
 
@@ -274,8 +275,7 @@ export async function dispatchTqlShipment(quote: StoredQuote, reconcileOnly = fa
   }
 
   if (reconcileOnly) throw new Error("No completed TQL tender was found. Keep the reservation pending for manual reconciliation.");
-  const bolEmail = process.env.TQL_BOL_EMAIL || quote.sender.email || quote.receiver.email;
-  if (!bolEmail) throw new Error("Add TQL_BOL_EMAIL or a sender email before generating the TQL BOL.");
+  const bolEmails = tqlBolEmails(process.env.TQL_BOL_EMAIL, quote.sender.email, quote.receiver.email);
   const config = configuration();
   const tenderHeaders = await beforeShipmentSubmission(() => headers(), "TQL authentication failed before tender.");
   const response = await fetch(`${config.apiBase}/quotes/tender`, {
@@ -283,7 +283,7 @@ export async function dispatchTqlShipment(quote: StoredQuote, reconcileOnly = fa
     headers: tenderHeaders,
     body: JSON.stringify({
       carrierPriceId,
-      customerEmailAddresses: [bolEmail],
+      customerEmailAddresses: bolEmails,
       shipmentDate: quote.ready_date,
       pickupDetails: {
         ...partyDetails(quote.sender, twelveHourTime(quote.pickup_ready_time), twelveHourTime(quote.pickup_close_time)),
