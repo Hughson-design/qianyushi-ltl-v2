@@ -261,7 +261,53 @@ async function getTenderedPoNumber(quoteId: number) {
   return data?.content?.poNumber ? String(data.content.poNumber) : null;
 }
 
-export async function dispatchTqlShipment(quote: StoredQuote, reconcileOnly = false): Promise<ShipmentBookingResult> {
+export function buildTqlTenderBody(quote: StoredQuote) {
+  return {
+    carrierPriceId: Number(quote.provider_ref.carrierPriceId),
+    customerEmailAddresses: tqlBolEmails(process.env.TQL_BOL_EMAIL, quote.sender.email, quote.receiver.email),
+    shipmentDate: quote.ready_date,
+    pickupDetails: {
+      ...partyDetails(quote.sender, twelveHourTime(quote.pickup_ready_time), twelveHourTime(quote.pickup_close_time)),
+      puNumber: quote.reference.slice(0, 300),
+    },
+    deliveryDetails: {
+      ...partyDetails(quote.receiver, twelveHourTime(quote.receiver.deliveryStartTime || "08:00"), twelveHourTime(quote.receiver.deliveryEndTime || "17:00")),
+      deliveryPO: quote.reference.slice(0, 1000),
+    },
+  };
+}
+
+export async function inspectTqlTracking(poNumber: string) {
+  if (!/^\d+$/.test(poNumber)) throw new Error("Invalid TQL PO number.");
+  const response = await fetch(`https://public.api.tql.com/tracking/${poNumber}`, {
+    headers: await headers(), cache: "no-store", signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) return { httpStatus: response.status, poNumber: null, status: null, firstPick: null, lastDrop: null, stops: [] };
+  const body = await response.json();
+  const data = body?.content || body;
+  if (String(data?.poNumber) !== poNumber) throw new Error("TQL tracking did not return the requested PO.");
+  return {
+    httpStatus: response.status, poNumber: String(data.poNumber),
+    status: typeof data.status === "string" ? data.status : null,
+    firstPick: typeof data.firstPick === "string" ? data.firstPick : null,
+    lastDrop: typeof data.lastDrop === "string" ? data.lastDrop : null,
+    stops: (Array.isArray(data.stopDetails) ? data.stopDetails : []).map((stop: Record<string, unknown>) => ({
+      stopType: String(stop.stopType || ""), city: String(stop.city || ""), state: String(stop.state || ""), zip: String(stop.zip || ""),
+    })),
+  };
+}
+
+async function verifyTqlBooking(poNumber: string, quote: StoredQuote) {
+  const tracking = await inspectTqlTracking(poNumber);
+  const state = String(tracking.status || "").toLowerCase().replace(/[^a-z]/g, "");
+  const matches = (kind: string, party: ShipmentParty) => tracking.stops.some((stop: { stopType: string; zip: string; state: string; city: string }) =>
+    stop.stopType.toLowerCase() === kind && stop.zip === party.zip && stop.state.toUpperCase() === party.state.toUpperCase() && !!stop.city.trim());
+  if (tracking.httpStatus !== 200 || !["tendered", "intransit", "delivered"].includes(state) || !matches("pick", quote.sender) || !matches("drop", quote.receiver)) {
+    throw new Error("TQL returned a PO but its shipment details are not verified. Keep the reservation pending; do not tender again.");
+  }
+}
+
+export async function dispatchTqlShipment(quote: StoredQuote, reconcileOnly = false, audit?: (stage: "request" | "response", value: Record<string, unknown>) => Promise<void>): Promise<ShipmentBookingResult> {
   if (quote.freight_items.some((item) => item.hazmat)) {
     throw new Error("TQL hazmat BOL requires UN number, shipping name, hazard class, packing group, and emergency contact.");
   }
@@ -271,32 +317,24 @@ export async function dispatchTqlShipment(quote: StoredQuote, reconcileOnly = fa
 
   const existingPoNumber = await beforeShipmentSubmission(() => getTenderedPoNumber(quoteId), "TQL lookup failed before tender; no booking request was submitted.");
   if (existingPoNumber) {
+    await verifyTqlBooking(existingPoNumber, quote);
     return { shipmentId: existingPoNumber, pickupId: null, bolNumber: existingPoNumber, bolUrl: null, documentRef: "email" };
   }
 
   if (reconcileOnly) throw new Error("No completed TQL tender was found. Keep the reservation pending for manual reconciliation.");
-  const bolEmails = tqlBolEmails(process.env.TQL_BOL_EMAIL, quote.sender.email, quote.receiver.email);
+  const tenderBody = buildTqlTenderBody(quote);
   const config = configuration();
   const tenderHeaders = await beforeShipmentSubmission(() => headers(), "TQL authentication failed before tender.");
+  if (audit) await beforeShipmentSubmission(() => audit("request", tenderBody), "TQL request audit could not be saved; no booking request was submitted.");
   const response = await fetch(`${config.apiBase}/quotes/tender`, {
     method: "POST",
     headers: tenderHeaders,
-    body: JSON.stringify({
-      carrierPriceId,
-      customerEmailAddresses: bolEmails,
-      shipmentDate: quote.ready_date,
-      pickupDetails: {
-        ...partyDetails(quote.sender, twelveHourTime(quote.pickup_ready_time), twelveHourTime(quote.pickup_close_time)),
-        puNumber: quote.reference.slice(0, 300),
-      },
-      deliveryDetails: {
-        ...partyDetails(quote.receiver, twelveHourTime(quote.receiver.deliveryStartTime || "08:00"), twelveHourTime(quote.receiver.deliveryEndTime || "17:00")),
-        deliveryPO: quote.reference.slice(0, 1000),
-      },
-    }),
+    body: JSON.stringify(tenderBody),
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({}));
+  if (audit) await audit("response", { httpStatus: response.status, statusCode: data.statusCode ?? null,
+    quoteId: data.content?.quoteId ?? null, poNumber: data.content?.poNumber ?? null, errors: data.content?.errors ?? null });
   if (isTqlValidationRejection(response.status, data)) {
     // A bare HTTP 400 is insufficient: require structured validation errors AND
     // another successful quote lookup with no PO. A failed lookup stays pending.
@@ -305,7 +343,10 @@ export async function dispatchTqlShipment(quote: StoredQuote, reconcileOnly = fa
   }
   if (!response.ok) throw new Error(tqlError(data, response.status, "tender"));
   const bolNumber = String(data?.content?.poNumber || "");
-  if (!bolNumber) throw new Error("TQL tendered the shipment but did not return a BOL number. Check the TQL portal before retrying.");
+  if (!/^\d+$/.test(bolNumber) || Number(data.content?.quoteId) !== quoteId || data.statusCode !== 201 || !Array.isArray(data.content?.errors) || data.content.errors.length) {
+    throw new Error("TQL tender confirmation is incomplete or contains errors. Keep the reservation pending and verify with TQL; do not resubmit.");
+  }
+  await verifyTqlBooking(bolNumber, quote);
   return { shipmentId: bolNumber, pickupId: null, bolNumber, bolUrl: null, documentRef: "email" };
 }
 

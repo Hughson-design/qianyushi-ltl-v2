@@ -51,7 +51,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     let booking;
     try {
       if (quote.provider === "priority1") booking = await dispatchPriority1Shipment(quote, reconcile);
-      else if (quote.provider === "tql") booking = await dispatchTqlShipment(quote, reconcile);
+      else if (quote.provider === "tql") {
+        const audit: Record<string, unknown> = {};
+        booking = await dispatchTqlShipment(quote, reconcile, async (stage, value) => {
+          audit[stage] = { at: new Date().toISOString(), ...value };
+          const saved = await supabaseRequest(`saved_quotes?id=eq.${encodeURIComponent(id)}&customer_id=eq.${encodeURIComponent(customerId)}&status=eq.booking`, {
+            method: "PATCH", headers: { Prefer: "return=representation" },
+            body: JSON.stringify({ provider_ref: { ...quote.provider_ref, tqlTenderAudit: JSON.stringify(audit) } }),
+          });
+          if (!saved.ok || !(await saved.json()).length) throw new Error("Unable to save TQL tender audit.");
+        });
+      }
       else booking = await dispatchWwexShipment(quote, reconcile);
     } catch (error) {
       if (!reconcile && isNoShipmentSubmissionError(error)) {

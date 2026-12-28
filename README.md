@@ -315,3 +315,11 @@ TQL_BOL_EMAIL 支持逗号、分号或换行分隔多个邮箱，按独立地址
 Saved Quotes and Shipments check existing pending bookings when opened, then every 60 seconds while the page is visible. Returning to the page triggers a check (50-second cooldown). Closing the page stops polling; reopening resumes it. POST /api/quotes/sync scopes records to the signed-in workspace and checks up to five pending records per batch, rotating checks. No dispatch, tender, new reservation, refund, or cancellation occurs in this flow.
 
 Priority1 BOL identifiers are saved separately from pickup confirmation, so pending shipments with a BOL appear in Shipments and retain document downloads. Only a unique matching system reference plus confirmed carrier status or pickup confirmation finalizes the existing booking. Unknown, canceled, ambiguous, and failed lookups keep reservations pending. TQL and WWEX use their existing reconcile-only lookups.
+
+### TQL tender confirmation and audit
+
+TenderShipment follows the supplied TQL documentation section 3.2: carrierPriceId and customerEmailAddresses are top-level fields, while commodities and locations are inherited from the selected quote. The request sample uses hoursClose; the field breakdown inconsistently calls it hoursClosed, so confirmation from TQL is still needed before changing that field.
+
+New tender attempts save the exact body (without authorization headers or credentials) and a bounded response summary in provider_ref.tqlTenderAudit before accepting a booking. A PO alone is insufficient: successful responses must identify the expected quote, return statusCode 201 with an empty errors list, and have matching pickup/delivery ZIP and state in the tracking record. Missing tracking data stays pending, and reconciliation never re-tenders. Existing historical records without an audit cannot prove the original request contents or email recipients.
+
+Admin GET /api/quotes/:id/tql-status may include comparePo for a read-only tracking comparison. preparedRequest is built from current saved details/configuration and is explicitly not a historical transmission log.

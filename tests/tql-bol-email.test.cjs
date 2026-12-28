@@ -23,13 +23,14 @@ test('TQL tender sends each default recipient separately with empty shipper and 
     process: { env: { TQL_CLIENT_ID: 'fixture', TQL_SUBSCRIPTION_KEY: 'fixture', TQL_USERNAME: 'fixture', TQL_PASSWORD: 'fixture', TQL_SCOPE: 'fixture', TQL_BOL_EMAIL: 'ops@example.com,owner@example.com' } },
     fetch: async (url, init) => {
       if (url.endsWith('/token')) return Response.json({ access_token: 'fixture' });
-      if (url.endsWith('/tender')) { calls.push(JSON.parse(init.body)); return Response.json({ content: { poNumber: 'fixture-bol' } }); }
+      if (url.endsWith('/tender')) { calls.push(JSON.parse(init.body)); return Response.json({ content: { quoteId: 1, poNumber: 12345, errors: [] }, statusCode: 201 }, { status: 201 }); }
+      if (url.includes('/tracking/')) return Response.json({ poNumber: 12345, status: 'Tendered', stopDetails: [{stopType:'Pick',city:'Houston',state:'TX',zip:'77087'},{stopType:'Drop',city:'Houston',state:'TX',zip:'77087'}] });
       return Response.json({ content: { quoteId: 1, poNumber: null } });
     },
   });
   const party = { company: 'Fixture', contact: 'Fixture', phone: '5572145975', email: '', address1: '1 Test St', city: 'Houston', state: 'TX', zip: '77087' };
   const result = await api.dispatchTqlShipment({ freight_items: [], provider_ref: { quoteId: 1, carrierPriceId: 2 }, sender: party, receiver: party, ready_date: '2026-12-28', reference: 'fixture', pickup_ready_time: '09:00', pickup_close_time: '16:00' });
-  assert.equal(result.bolNumber, 'fixture-bol');
+  assert.equal(result.bolNumber, '12345');
   assert.deepEqual(calls[0].customerEmailAddresses, ['ops@example.com', 'owner@example.com']);
   assert.equal(calls.length, 1);
 });
