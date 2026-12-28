@@ -305,3 +305,7 @@ TQL_BOL_EMAIL 支持逗号、分号或换行分隔多个邮箱，按独立地址
 ### TQL 只读核查
 
 管理员可通过 /api/quotes/[id]/tql-status 对比本站保存资料与 TQL GetQuote、Tracking 的实际返回。只访问对应报价和返回 PO 的追踪记录，不 tender、不重发邮件、不取消或改变资金。验证返回 quoteId／poNumber，白名单输出地址、货物、服务、状态及时间，不输出凭据或签名证明；不把配置邮箱或 Tendered 当作邮件送达证据。98 项离线测试及构建通过，无需 SQL。
+
+### Priority1 只读核查
+
+新增管理员 /api/quotes/[id]/priority1-status，按系统唯一 Reference 查询现有运单，输出 P1 HTTP 状态、运单标识及提示，区分 BOL／Pickup 缺失。仅调用 status，不 dispatch、不取消、不改变资金。100 项离线测试及构建通过，无需 SQL。

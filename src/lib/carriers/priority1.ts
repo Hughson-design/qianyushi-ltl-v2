@@ -125,6 +125,32 @@ function priority1Error(data: unknown, status: number) {
   return `Priority1 dispatch returned HTTP ${status}.`;
 }
 
+export async function inspectPriority1Shipment(quoteId: string) {
+  const reference = priority1BookingReference(quoteId);
+  const response = await fetch(`${priority1Base()}/v2/ltl/shipments/status`, {
+    method: "POST", headers: priority1Headers(),
+    body: JSON.stringify({ identifierType: "CUSTOMER_REFERENCE", identifierValue: reference }),
+    cache: "no-store", signal: AbortSignal.timeout(15000),
+  });
+  const data = await response.json().catch(() => null);
+  const messages = (value: unknown) => Array.isArray(value) ? value.slice(0, 20).map(item => ({
+    text: typeof item?.text === "string" ? item.text.slice(0, 1000) : typeof item?.message === "string" ? item.message.slice(0, 1000) : null,
+    code: typeof item?.code === "string" ? item.code : null,
+  })) : [];
+  return {
+    httpStatus: response.status, reference,
+    error: response.ok || response.status === 404 ? null : priority1Error(data, response.status),
+    infoMessages: messages(data?.infoMessages),
+    shipments: (Array.isArray(data?.shipments) ? data.shipments : []).map((shipment: Record<string, unknown>) => ({
+      id: shipment.id, status: shipment.status,
+      shipmentIdentifiers: (Array.isArray(shipment.shipmentIdentifiers) ? shipment.shipmentIdentifiers : []).map(item => ({ type: item.type, value: item.value })),
+      capacityProviderBolUrl: typeof shipment.capacityProviderBolUrl === "string" ? shipment.capacityProviderBolUrl : null,
+      infoMessages: messages(shipment.infoMessages),
+    })),
+    note: "Read-only status query. No dispatch, cancellation or deposit change was performed.",
+  };
+}
+
 export async function dispatchPriority1Shipment(quote: StoredQuote, reconcileOnly = false): Promise<ShipmentBookingResult> {
   if (!reconcileOnly && quote.services?.includes("Limited access") && quote.provider_ref?.limitedAccessCode !== "LTDDEL") {
     throw new NoShipmentSubmissionError("Limited access 报价需重新获取，请复制并重新报价。 / Get fresh Priority1 rates including Limited Access before booking.");
