@@ -26,10 +26,12 @@ export async function syncPendingBooking(quote: StoredQuote): Promise<"confirmed
     const confirmed = ["dispatched", "intransit", "delivered"].includes(state) || (!!pickup && (!state || state === "pending"));
     const bolUrl = `/api/quotes/${quote.id}/document`;
     if (!confirmed) {
-      if (["canceled", "cancelled", "exception"].includes(state)) return "pending";
       // Save existing BOL evidence without asserting pickup or touching funds.
       const saved = await supabaseRequest(`saved_quotes?id=eq.${encodeURIComponent(quote.id)}&customer_id=eq.${encodeURIComponent(quote.customer_id)}&status=eq.booking`, {
-        method: "PATCH", body: JSON.stringify({ bol_number: bol, bol_url: bolUrl, provider_shipment_id: String(shipment.id) }),
+        method: "PATCH", body: JSON.stringify({
+          bol_number: bol, bol_url: bolUrl, provider_shipment_id: String(shipment.id),
+          provider_ref: { ...quote.provider_ref, carrierStatus: String(shipment.status || "Pending"), carrierCheckedAt: new Date().toISOString() },
+        }),
       });
       if (!saved.ok) throw new Error("Unable to save pending BOL evidence");
       return "pending";
