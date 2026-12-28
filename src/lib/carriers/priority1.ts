@@ -168,7 +168,9 @@ export async function inspectPriority1BolDocument(quoteId: string, expectedBol?:
   const data = await response.json();
   const metadata = { httpStatus: response.status, imageType: data.shipmentImageTypeId ?? null, format: data.imageFormatTypeId ?? null, returnedBol: data.bolNumber ?? null };
   if (data.bolNumber && data.bolNumber !== bol) return { url: null, reason: "Returned BOL mismatch", ...metadata };
-  if (data.shipmentImageTypeId !== "BillOfLading" || data.imageFormatTypeId !== "PDF") return { url: null, reason: "Returned document type mismatch", ...metadata };
+  // P1 may return a PNG BOL even when PDF was requested. Preserve its original
+  // document rather than hiding an otherwise valid BOL because of its format.
+  if (data.shipmentImageTypeId !== "BillOfLading" || !["PDF", "PNG", "JPG", "JPEG", "TIFF"].includes(data.imageFormatTypeId)) return { url: null, reason: "Returned document type mismatch", ...metadata };
   try {
     const url = new URL(data.imageUrl);
     if (url.protocol !== "https:" || url.username || url.password || !["priority1.blob.core.windows.net", "priority1.com", "www.priority1.com", "dashboard.priority1.com"].includes(url.hostname)) return { url: null, reason: "Untrusted document URL", host: url.hostname, ...metadata };
