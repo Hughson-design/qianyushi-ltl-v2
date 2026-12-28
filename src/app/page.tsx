@@ -12,6 +12,7 @@ import { QuoteInputHistory } from "./quote-input-history";
 import { CustomerWorkspaces } from "./customer-workspaces";
 import { HistorySort, HistorySortKey, nextHistorySort, sortHistory } from "@/lib/history-sort";
 import { platformHelp } from "@/lib/platform-help";
+import { bookingAddress, PostalRecord } from "@/lib/us-location";
 import { formatPhoneInput } from "@/lib/phone";
 import { AdminUserEditor } from "./admin-user-editor";
 import { printBol, printShippingLabel } from "./print-bol";
@@ -181,17 +182,6 @@ const blankBookingParty: BookingParty = {
   save: "no",
 };
 
-function bookingPartyFromAddress(address: string, zip: string): Partial<BookingParty> {
-  const clean = address.replace(/\s*·.*$/, "").replace(new RegExp(`\\s*${zip}\\s*$`), "").replace(/,\s*$/, "").trim();
-  const parts = clean.split(",").map((part) => part.trim()).filter(Boolean);
-  const state = parts.at(-1)?.match(/\b[A-Z]{2}\b/i)?.[0]?.toUpperCase() || "";
-  return {
-    address1: parts.length >= 3 ? parts.slice(0, -2).join(", ") : "",
-    city: parts.length >= 2 ? parts.at(-2) || "" : parts[0] || "",
-    state,
-    zip,
-  };
-}
 
 const initialItem: FreightItem = {
   id: 1,
@@ -483,6 +473,8 @@ export default function Home() {
   }
 
   function invalidateRates(message = "Shipment details changed. Get new rates before booking.") {
+    bookingPreparation.current += 1;
+    setPreparingBooking(false);
     if (rates.length || selectedRate !== null || bookingOpen) setQuoteMessage(message);
     setRates([]);
     setSelectedRate(null);
@@ -523,11 +515,34 @@ export default function Home() {
     }
   }
 
-  function openBooking() {
+  const bookingPreparation = useRef(0);
+  const [preparingBooking, setPreparingBooking] = useState(false);
+  async function openBooking() {
+    const attempt = ++bookingPreparation.current;
+    setPreparingBooking(true);
+    const readPostal = async (zip: string): Promise<PostalRecord | undefined> => {
+      try {
+        const response = await fetch(`/api/locations/${zip}`, { signal: AbortSignal.timeout(4000) });
+        if (!response.ok) return undefined;
+        const data = await response.json();
+        return typeof data.state === "string" && Array.isArray(data.cities) ? data : undefined;
+      } catch { return undefined; }
+    };
+    const [senderPostal, receiverPostal] = await Promise.all([readPostal(origin), readPostal(destination)]);
+    if (attempt !== bookingPreparation.current) return;
+    setPreparingBooking(false);
+    let senderAddress, receiverAddress;
+    try {
+      senderAddress = bookingAddress(originAddress, origin, senderPostal);
+      receiverAddress = bookingAddress(destinationAddress, destination, receiverPostal);
+    } catch (error) {
+      setQuoteMessage(error instanceof Error ? error.message : "Check the shipment addresses.");
+      return;
+    }
     setBookingDetails((current) => ({
       ...current,
-      sender: { ...current.sender, ...bookingPartyFromAddress(originAddress, origin), company: current.sender.company, phone: current.sender.phone, contact: current.sender.contact, email: current.sender.email },
-      receiver: { ...current.receiver, ...bookingPartyFromAddress(destinationAddress, destination), company: current.receiver.company, phone: current.receiver.phone, contact: current.receiver.contact, email: current.receiver.email },
+      sender: { ...current.sender, ...senderAddress, company: current.sender.company, phone: current.sender.phone, contact: current.sender.contact, email: current.sender.email },
+      receiver: { ...current.receiver, ...receiverAddress, company: current.receiver.company, phone: current.receiver.phone, contact: current.receiver.contact, email: current.receiver.email },
     }));
     setBookingOpen(true);
     setBookingMessage("");
@@ -1506,13 +1521,13 @@ export default function Home() {
               <div className="rates-heading"><div><p className="eyebrow">{tx("QUOTE RESULTS")}</p><h2>{tx("Choose a rate")}</h2><p>{origin} → {destination}</p></div><span>P {priority1Count} · T {tqlCount} · W {wwexCount} · M {mothershipCount}</span></div>
               <div className="rate-list">
                 {visibleRates.map((rate, index) => (
-                  <button type="button" className={`rate-card ${selectedRate === index ? "selected" : ""}`} key={`${rate.provider}-${rate.carrier}-${rate.price}`} onClick={() => { setSelectedRate(index); setBookingOpen(false); }} onDoubleClick={() => { setSelectedRate(index); if (rate.provider !== "mothership") openBooking(); }}>
+                  <button type="button" className={`rate-card ${selectedRate === index ? "selected" : ""}`} key={`${rate.provider}-${rate.carrier}-${rate.price}`} onClick={() => { bookingPreparation.current += 1; setPreparingBooking(false); setSelectedRate(index); setBookingOpen(false); }} onDoubleClick={() => { setSelectedRate(index); if (rate.provider !== "mothership") openBooking(); }}>
                     <span className="rate-provider" aria-hidden="true">{rate.provider?.[0].toUpperCase()}</span><span className="radio"><i /></span><span className="carrier"><strong>{rate.carrier}</strong></span><span className="transit"><small>{tx("Transit days")}</small><strong>{language === "zh" ? tx(rate.transit).replace(/^(\d+) days?$/, "$1 天") : rate.transit}</strong></span>{rate.badge && <span className="rate-badge">{tx(rate.badge)}</span>}<span className="price"><strong>${rate.price.toFixed(2)}</strong><small>{tx("Customer price")}</small></span>
                   </button>
                 ))}
               </div>
               {mothershipSelected && <p className="quotes-empty">{language === "zh" ? "Mothership 报价仅供比较，暂未开放下单。" : "Mothership rates are available for comparison only."}</p>}
-              {selectedRate !== null && !mothershipSelected && <div className="selection-bar"><div><span>{tx("Deposit after BOL")}</span><strong>${balanceAfter.toLocaleString(language === "zh" ? "zh-CN" : "en-US", { minimumFractionDigits: 2 })}</strong></div><p>{language === "zh" ? `生成 BOL 时将扣除 $${selectedPrice.toFixed(2)}。` : `$${selectedPrice.toFixed(2)} will be deducted when the BOL is generated.`}</p><button type="button" onClick={openBooking}>{tx("Continue to booking →")}</button></div>}
+              {selectedRate !== null && !mothershipSelected && <div className="selection-bar"><div><span>{tx("Deposit after BOL")}</span><strong>${balanceAfter.toLocaleString(language === "zh" ? "zh-CN" : "en-US", { minimumFractionDigits: 2 })}</strong></div><p>{language === "zh" ? `生成 BOL 时将扣除 $${selectedPrice.toFixed(2)}。` : `$${selectedPrice.toFixed(2)} will be deducted when the BOL is generated.`}</p><button type="button" onClick={() => void openBooking()} disabled={preparingBooking}>{preparingBooking ? tx("Please wait…") : tx("Continue to booking →")}</button></div>}
             </section>
           )}
 
@@ -1522,7 +1537,12 @@ export default function Home() {
                 <div><p className="eyebrow">{tx("BOOKING DETAILS")}</p><h2>{tx("Complete shipment contacts")}</h2><p>{language === "zh" ? "已选择" : "Selected"}: {rates[selectedRate].carrier} · ${rates[selectedRate].price.toFixed(2)}</p></div>
                 <button type="button" onClick={() => setBookingOpen(false)} aria-label="Close booking details">×</button>
               </div>
-              <form onSubmit={saveBookingDetails}>
+              <form onSubmit={saveBookingDetails} onInvalidCapture={(event) => {
+                const field = event.target as HTMLInputElement;
+                const label = field.closest("label")?.childNodes[0]?.textContent?.trim() || (language === "zh" ? "必填资料" : "required details");
+                const party = field.closest("fieldset")?.querySelector(".booking-legend-title")?.textContent || "";
+                setBookingMessage(language === "zh" ? `请检查${party ? ` ${party}` : ""}的 ${label}：${field.type === "tel" ? "请填写10位电话号码。" : "请补全或修正后再生成 BOL。"}` : `Check ${party ? `${party} · ` : ""}${label}. Complete or correct this field before generating the BOL.`);
+              }}>
                 <div className="booking-toolbar">
                   <label>{language === "zh" ? "发货日期（美国太平洋时间）" : "Ship date (PT)"}<input type="date" value={readyDate} onChange={(event) => { setReadyDate(event.target.value); invalidateRates(); }} required /></label>
                   <label>{tx("Ready time")}<input type="time" value={pickupReadyTime} onChange={(event) => setPickupReadyTime(event.target.value)} required /></label>
@@ -1560,7 +1580,7 @@ export default function Home() {
                   })}
                 </div>
                 <div className="booking-bottom"><label>{tx("Reference / PO")}<input required value={bookingDetails.reference} onChange={(event) => setBookingDetails((current) => ({ ...current, reference: event.target.value }))} /></label><p>{language === "zh" ? <><strong>${rates[selectedRate].price.toFixed(2)}</strong> 只会在生成 BOL 后扣除。</> : <><strong>${rates[selectedRate].price.toFixed(2)}</strong> will be deducted only after the BOL is generated.</>}</p><div className="booking-actions"><button type="submit" value="save" disabled={savingBooking}>{savingBooking ? tx("Please wait…") : tx("Save booking details")}</button>{authUser?.canSelfBook ? <button type="submit" value="generate" className="generate-bol" disabled={savingBooking}>{savingBooking ? tx("Please wait…") : tx("Generate BOL")}</button> : <span className="booking-disabled-note">{tx("BOL approval required")}</span>}</div></div>
-                {bookingMessage && <p className="booking-message" role="status">{bookingMessage}</p>}
+                {bookingMessage && <p className="booking-message" role="alert">{bookingMessage}</p>}
               </form>
             </section>
           )}
